@@ -1,4 +1,4 @@
-import { Request, Response, NextFunction } from "express";
+import { Request, Response, NextFunction, CookieOptions } from "express";
 import { body, validationResult } from "express-validator";
 import bcrypt from "bcrypt";
 import moment from "moment";
@@ -19,6 +19,20 @@ import { generateOTP, generateToken } from "../utils/generate";
 import { errorCode } from "../config/errorCode";
 import { createError } from "../utils/error";
 import { Role, Status } from "../generated/enums";
+
+interface CustomRequest extends Request {
+  userId?: number;
+}
+
+function getBaseCookieOptions(): CookieOptions {
+  const isProduction = process.env.NODE_ENV === "production";
+  return {
+    httpOnly: true,
+    secure: isProduction,
+    sameSite: isProduction ? "none" : "lax",
+    path: "/",
+  };
+}
 
 // Helper check function for register (throws error if user already exists)
 function checkUserExist(user: any) {
@@ -304,20 +318,16 @@ export const confirmPassword = [
     };
     await updateUser(newUser.id, userUpdateData);
 
+    const baseCookie = getBaseCookieOptions();
+
     res
       .cookie("accessToken", accessToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: process.env.NODE_ENV === "production" ? "none" : "strict",
+        ...baseCookie,
         maxAge: 15 * 60 * 1000,
-        path: "/",
       })
       .cookie("refreshToken", refreshToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: process.env.NODE_ENV === "production" ? "none" : "strict",
+        ...baseCookie,
         maxAge: 30 * 24 * 60 * 60 * 1000,
-        path: "/",
       })
       .status(201)
       .json({
@@ -417,20 +427,16 @@ export const login = [
 
     await updateUser(user!.id, userData);
 
+    const baseCookie = getBaseCookieOptions();
+
     res
       .cookie("accessToken", accessToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: process.env.NODE_ENV === "production" ? "none" : "strict",
+        ...baseCookie,
         maxAge: 15 * 60 * 1000,
-        path: "/",
       })
       .cookie("refreshToken", refreshToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: process.env.NODE_ENV === "production" ? "none" : "strict",
+        ...baseCookie,
         maxAge: 30 * 24 * 60 * 60 * 1000,
-        path: "/",
       })
       .status(200)
       .json({
@@ -445,75 +451,73 @@ export const logout = async (
   res: Response,
   next: NextFunction,
 ) => {
-  const refreshToken = req.cookies ? req.cookies.refreshToken : null;
-  if (!refreshToken) {
-    return next(
-      createError(
-        "You are not an authenticated user!.",
-        401,
-        errorCode.unauthenticated,
-      ),
-    );
-  }
-
-  let decoded;
   try {
-    decoded = jwt.verify(refreshToken, process.env.REFRESH_TOKEN_SECRET!) as {
-      id: number;
-      phone: string;
+    const refreshToken = req.cookies ? req.cookies.refreshToken : null;
+    if (!refreshToken) {
+      return next(
+        createError(
+          "You are not an authenticated user!.",
+          401,
+          errorCode.unauthenticated,
+        ),
+      );
+    }
+
+    let decoded: { id: number; phone: string };
+    try {
+      decoded = jwt.verify(refreshToken, process.env.REFRESH_TOKEN_SECRET!) as {
+        id: number;
+        phone: string;
+      };
+    } catch (_err) {
+      return next(
+        createError(
+          "You are not an authenticated user!.",
+          401,
+          errorCode.unauthenticated,
+        ),
+      );
+    }
+
+    if (!decoded?.id || isNaN(Number(decoded.id))) {
+      return next(
+        createError(
+          "You are not an authenticated user!.",
+          401,
+          errorCode.unauthenticated,
+        ),
+      );
+    }
+
+    const user = await getUserById(Number(decoded.id));
+    checkUserIfNotExist(user);
+
+    if (!user || user.phone !== decoded.phone) {
+      return next(
+        createError(
+          "You are not an authenticated user!.",
+          401,
+          errorCode.unauthenticated,
+        ),
+      );
+    }
+
+    const userData = {
+      randToken: generateToken(),
     };
+    await updateUser(user.id, userData);
+
+    const baseCookie = getBaseCookieOptions();
+
+    res.clearCookie("accessToken", baseCookie);
+    res.clearCookie("refreshToken", baseCookie);
+
+    return res
+      .status(200)
+      .json({ message: "Successfully logged out. See you soon." });
   } catch (err) {
-    return next(
-      createError(
-        "You are not an authenticated user!.",
-        401,
-        errorCode.unauthenticated,
-      ),
-    );
+    return next(err);
   }
-
-  if (isNaN(decoded.id)) {
-    return next(
-      createError(
-        "You are not an authenticated user!.",
-        401,
-        errorCode.unauthenticated,
-      ),
-    );
-  }
-
-  const user = await getUserById(decoded.id);
-  checkUserIfNotExist(user);
-
-  if (user!.phone !== decoded.phone) {
-    return next(
-      createError(
-        "You are not an authenticated user!.",
-        401,
-        errorCode.unauthenticated,
-      ),
-    );
-  }
-
-  const userData = {
-    randToken: generateToken(),
-  };
-  await updateUser(user!.id, userData);
-
-  res.clearCookie("accessToken", {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: process.env.NODE_ENV === "production" ? "none" : "strict",
-    path: "/",
-  });
-  res.clearCookie("refreshToken", {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: process.env.NODE_ENV === "production" ? "none" : "strict",
-    path: "/",
-  });
-
-  res.status(200).json({ message: "Successfully logged out. See you soon." });
 };
 
 export const forgetPassword = [
@@ -745,20 +749,16 @@ export const resetPassword = [
     };
     await updateUser(user!.id, userUpdateData);
 
+    const baseCookie = getBaseCookieOptions();
+
     res
       .cookie("accessToken", accessToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "none",
+        ...baseCookie,
         maxAge: 15 * 60 * 1000,
-        path: "/",
       })
       .cookie("refreshToken", refreshToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "none",
+        ...baseCookie,
         maxAge: 30 * 24 * 60 * 60 * 1000,
-        path: "/",
       })
       .status(200)
       .json({
@@ -767,10 +767,6 @@ export const resetPassword = [
       });
   },
 ];
-
-interface CustomRequest extends Request {
-  userId?: number;
-}
 
 export const authCheck = async (
   req: CustomRequest,
@@ -784,7 +780,7 @@ export const authCheck = async (
   res.status(200).json({
     message: "You are authenticated.",
     userId: user?.id,
-    username: (user?.firstName || "") + " " + (user?.lastName || ""),
+    username: user?.firstName + " " + user?.lastName,
     image: user?.image,
   });
 };

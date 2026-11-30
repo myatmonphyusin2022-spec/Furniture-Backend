@@ -107,7 +107,7 @@ export const getInfinitePostsByPagination = [
     .isInt({ gt: 0 })
     .optional(),
   query("limit", "Limit must be a positive integer")
-    .isInt({ gt: 4 })
+    .isInt({ gt: 2 })
     .optional(),
 
   async (req: CustomRequest, res: Response, next: NextFunction) => {
@@ -153,7 +153,7 @@ export const getInfinitePostsByPagination = [
     if (hasNextPage) {
       posts.pop();
     }
-    const newCursor = posts.length
+    const nextCursor = posts.length
       ? 0
         ? posts[posts.length - 1].id
         : null
@@ -161,7 +161,8 @@ export const getInfinitePostsByPagination = [
     res.status(200).json({
       message: "Get All Infinite Posts",
       hasNextPage,
-      newCursor,
+      nextCursor,
+      previousCursor: lastCursor,
       posts,
     });
   },

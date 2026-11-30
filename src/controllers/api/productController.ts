@@ -106,6 +106,7 @@ export const getProductsByPagination = [
       select: {
         id: true,
         name: true,
+        description: true,
         price: true,
         discount: true,
         status: true,
@@ -135,13 +136,14 @@ export const getProductsByPagination = [
       products.pop();
     }
 
-    const newCursor =
+    const nextCursor =
       products.length > 0 ? products[products.length - 1].id : null;
 
     res.status(200).json({
       message: "Get All Infinite Products",
       hasNextPage,
-      newCursor,
+      nextCursor,
+      previousCursor: lastCursor,
       products,
     });
   },
