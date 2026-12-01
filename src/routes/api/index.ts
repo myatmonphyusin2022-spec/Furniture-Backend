@@ -43,5 +43,5 @@ router.get("/posts/infinite", auth, getInfinitePostsByPagination); //Cursor base
 router.get("/posts/:id", auth, getPost);
 
 router.get("/products/:id", auth, getProduct);
-router.get("/products", auth, getProductsByPagination);
+router.get("/products/infinite", auth, getProductsByPagination);
 export default router;

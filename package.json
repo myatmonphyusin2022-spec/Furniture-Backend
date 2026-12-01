@@ -8,6 +8,7 @@
     "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
     "work": "tsx watch src/jobs/workers/imageWorker.ts",
     "build": "tsc",
+    "cache": "tsx watch src/jobs/workers/cacheWorker.ts",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "repository": {
