@@ -10,7 +10,6 @@ import { getUserById, updateUser } from "../../services/authService";
 import { checkUserIfNotExist } from "../../utils/auth";
 import { checkUploadFile } from "../../utils/check";
 import ImageQueue from "../../jobs/queues/imageQueue";
-
 interface CustomRequest extends Request {
   userId?: number;
 }
@@ -49,7 +48,8 @@ export const testPermission = async (
   const info: any = {
     title: "Testing Permission",
   };
-
+  // if user.role === "AUTHOR"
+  // content = "You are an author."
   const can = authorise(true, user!.role, "AUTHOR");
   if (can) {
     info.content = "You have permission to read this line";
@@ -69,7 +69,10 @@ export const uploadProfile = async (
   checkUserIfNotExist(user);
   checkUploadFile(image);
 
+  // console.log("Image -----", image);
   const fileName = image!.filename;
+  // const filePath = image!.path;
+  // const filePath = image!.path.replace("\\", "/");
 
   if (user?.image) {
     try {
@@ -106,13 +109,11 @@ export const getMyPhoto = async (
     __dirname,
     "../../..",
     "/uploads/images",
-    "1737539747697-604196673-MDC.png",
+    "1737539747697-604196673-MDC.png", // user.image
   );
 
   res.sendFile(file, (err) => {
-    if (err) {
-      res.status(404).send("File not found");
-    }
+    res.status(404).send("File not found");
   });
 };
 
@@ -139,18 +140,13 @@ export const uploadProfileOptimize = async (
   checkUserIfNotExist(user);
   checkUploadFile(image);
 
-  // Since memoryStorage is used, req.file.filename and req.file.path are undefined.
-  // Generate unique file name and handle buffer safely.
-  const originalName = req.file?.originalname || "image";
-  const baseName = Date.now() + "-" + Math.round(Math.random() * 1e9);
-  const webpFileName = `${baseName}.webp`;
+  const splitFileName = req.file?.filename.split(".")[0];
 
-  // Add job to BullMQ queue passing the buffer instead of path
   const job = await ImageQueue.add(
     "optimize-image",
     {
-      buffer: req.file?.buffer,
-      fileName: webpFileName,
+      filePath: req.file?.path,
+      fileName: `${splitFileName}.webp`,
       width: 200,
       height: 200,
       quality: 50,
@@ -164,7 +160,23 @@ export const uploadProfileOptimize = async (
     },
   );
 
-  // Remove old profile images if they exist
+  // try {
+  //   const optimizedImagePath = path.join(
+  //     __dirname,
+  //     "../../..",
+  //     "/uploads/images",
+  //     fileName
+  //   );
+  //   await sharp(req.file?.buffer)
+  //     .resize(200, 200)
+  //     .webp({ quality: 50 })
+  //     .toFile(optimizedImagePath);
+  // } catch (error) {
+  //   console.error(error);
+  //   res.status(500).json({ message: "Image optimization failed." });
+  //   return;
+  // }
+
   if (user?.image) {
     try {
       const originalFilePath = path.join(
@@ -180,22 +192,21 @@ export const uploadProfileOptimize = async (
         user!.image!.split(".")[0] + ".webp",
       );
 
-      await unlink(originalFilePath).catch(() => {});
-      await unlink(optimizedFilePath).catch(() => {});
+      await unlink(originalFilePath);
+      await unlink(optimizedFilePath);
     } catch (error) {
       console.log(error);
     }
   }
 
-  // Update user profile with the new image name
   const userData = {
-    image: webpFileName,
+    image: req.file?.filename,
   };
   await updateUser(user?.id!, userData);
 
   res.status(200).json({
     message: "Profile picture uploaded successfully.",
-    image: webpFileName,
+    image: splitFileName + ".webp",
     jobId: job.id,
   });
 };

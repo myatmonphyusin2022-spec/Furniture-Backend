@@ -1,7 +1,7 @@
 import { Queue } from "bullmq";
 import { redis } from "../../config/redisClient";
 
-const cacheQueue = new Queue("cache-invalidation", {
+export const cacheQueue = new Queue("cache-invalidation", {
   connection: redis,
   defaultJobOptions: {
     attempts: 3,
@@ -13,5 +13,3 @@ const cacheQueue = new Queue("cache-invalidation", {
     removeOnFail: 1000,
   },
 });
-
-export default cacheQueue;

@@ -1,4 +1,4 @@
-import { Request, Response, NextFunction, CookieOptions } from "express";
+import { Request, Response, NextFunction } from "express";
 import { body, validationResult } from "express-validator";
 import bcrypt from "bcrypt";
 import moment from "moment";
@@ -13,48 +13,16 @@ import {
   updateUser,
   getUserById,
 } from "../services/authService";
-import { checkOtpErrorIfSameDate, checkUserIfNotExist } from "../utils/auth";
-import { generateOTP, generateToken } from "../utils/generate";
-
+import {
+  checkUserExists,
+  checkOtpErrorIfSameDate,
+  checkOtpRowExists,
+  checkUserIfNotExist,
+} from "../utils/auth";
+import { generateToken } from "../utils/generate";
 import { errorCode } from "../config/errorCode";
 import { createError } from "../utils/error";
-import { Role, Status } from "../generated/enums";
-
-interface CustomRequest extends Request {
-  userId?: number;
-}
-
-function getBaseCookieOptions(): CookieOptions {
-  const isProduction = process.env.NODE_ENV === "production";
-  return {
-    httpOnly: true,
-    secure: isProduction,
-    sameSite: isProduction ? "none" : "lax",
-    path: "/",
-  };
-}
-
-// Helper check function for register (throws error if user already exists)
-function checkUserExist(user: any) {
-  if (user) {
-    throw createError(
-      "User already exists with this phone number.",
-      400,
-      errorCode.invalid,
-    );
-  }
-}
-
-// Helper check function for OTP row presence
-function checkOtpRow(otpRow: any) {
-  if (!otpRow) {
-    throw createError(
-      "OTP record not found. Please request a new OTP.",
-      400,
-      errorCode.invalid,
-    );
-  }
-}
+import { prisma } from "../services/prismaClient";
 
 export const register = [
   body("phone", "Invalid phone number")
@@ -74,20 +42,15 @@ export const register = [
     }
 
     const user = await getUserByPhone(phone);
-    try {
-      checkUserExist(user);
-    } catch (err) {
-      return next(err);
-    }
+    checkUserExists(user);
 
-    const otp = 123456; // For testing
+    const otp = 123456;
     const salt = await bcrypt.genSalt(10);
     const hashOtp = await bcrypt.hash(otp.toString(), salt);
     const token = generateToken();
 
     const otpRow = await getOtpByPhone(phone);
     let result;
-
     if (!otpRow) {
       const otpData = {
         phone,
@@ -101,7 +64,6 @@ export const register = [
       const today = new Date().toLocaleDateString();
       const isSameDate = lastOtpRequest === today;
       checkOtpErrorIfSameDate(isSameDate, otpRow.error);
-
       if (!isSameDate) {
         const otpData = {
           otp: hashOtp,
@@ -156,14 +118,12 @@ export const verifyOtp = [
       return next(createError(errors[0].msg, 400, errorCode.invalid));
     }
 
-    let phone = req.body.phone;
-    if (phone.slice(0, 2) === "09") {
-      phone = phone.substring(2, phone.length);
-    }
-    const { otp, token } = req.body;
+    const { phone, otp, token } = req.body;
+    const user = await getUserByPhone(phone);
+    checkUserExists(user);
 
     const otpRow = await getOtpByPhone(phone);
-    checkOtpRow(otpRow);
+    checkOtpRowExists(otpRow);
 
     const lastOtpVerify = new Date(otpRow!.updatedAt).toLocaleDateString();
     const today = new Date().toLocaleDateString();
@@ -236,26 +196,13 @@ export const confirmPassword = [
       return next(createError(errors[0].msg, 400, errorCode.invalid));
     }
 
-    let phone = req.body.phone;
-    if (phone.slice(0, 2) === "09") {
-      phone = phone.substring(2, phone.length);
-    }
-    const { password, token } = req.body;
+    const { phone, password, token } = req.body;
 
-    // Ensure user does NOT already exist before creating them
     const user = await getUserByPhone(phone);
-    if (user) {
-      return next(
-        createError(
-          "User already exists with this phone number.",
-          400,
-          errorCode.invalid,
-        ),
-      );
-    }
+    checkUserExists(user);
 
     const otpRow = await getOtpByPhone(phone);
-    checkOtpRow(otpRow);
+    checkOtpRowExists(otpRow);
 
     if (otpRow?.error === 5) {
       return next(
@@ -301,7 +248,7 @@ export const confirmPassword = [
       accessTokenPayload,
       process.env.ACCESS_TOKEN_SECRET!,
       {
-        expiresIn: "15m",
+        expiresIn: 60 * 15,
       },
     );
 
@@ -318,16 +265,20 @@ export const confirmPassword = [
     };
     await updateUser(newUser.id, userUpdateData);
 
-    const baseCookie = getBaseCookieOptions();
-
     res
       .cookie("accessToken", accessToken, {
-        ...baseCookie,
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: process.env.NODE_ENV === "production" ? "none" : "strict",
         maxAge: 15 * 60 * 1000,
+        path: "/",
       })
       .cookie("refreshToken", refreshToken, {
-        ...baseCookie,
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: process.env.NODE_ENV === "production" ? "none" : "strict",
         maxAge: 30 * 24 * 60 * 60 * 1000,
+        path: "/",
       })
       .status(201)
       .json({
@@ -341,13 +292,11 @@ export const login = [
   body("phone", "Invalid phone number")
     .trim()
     .notEmpty()
-    .matches("^[0-9]+$")
-    .isLength({ min: 5, max: 12 }),
+    .matches(/^\d{5,12}$/),
   body("password", "Password must be 8 digits")
     .trim()
     .notEmpty()
-    .matches("^[0-9]+$")
-    .isLength({ min: 8, max: 8 }),
+    .matches(/^\d{8}$/),
   async (req: Request, res: Response, next: NextFunction) => {
     const errors = validationResult(req).array({ onlyFirstError: true });
     if (errors.length > 0) {
@@ -386,7 +335,7 @@ export const login = [
       } else {
         if (user!.errorLoginCount >= 2) {
           const userData = {
-            status: Status.FREEZE,
+            status: "FREEZE",
           };
           await updateUser(user!.id, userData);
         } else {
@@ -398,7 +347,7 @@ export const login = [
           await updateUser(user!.id, userData);
         }
       }
-      return next(createError("Wrong password", 401, errorCode.invalid));
+      return next(createError(req.t("wrongPasswd"), 401, errorCode.invalid));
     }
 
     const accessTokenPayload = { id: user!.id };
@@ -408,7 +357,7 @@ export const login = [
       accessTokenPayload,
       process.env.ACCESS_TOKEN_SECRET!,
       {
-        expiresIn: "15m",
+        expiresIn: 60 * 15,
       },
     );
 
@@ -427,16 +376,20 @@ export const login = [
 
     await updateUser(user!.id, userData);
 
-    const baseCookie = getBaseCookieOptions();
-
     res
       .cookie("accessToken", accessToken, {
-        ...baseCookie,
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: process.env.NODE_ENV === "production" ? "none" : "strict",
         maxAge: 15 * 60 * 1000,
+        path: "/",
       })
       .cookie("refreshToken", refreshToken, {
-        ...baseCookie,
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: process.env.NODE_ENV === "production" ? "none" : "strict",
         maxAge: 30 * 24 * 60 * 60 * 1000,
+        path: "/",
       })
       .status(200)
       .json({
@@ -446,78 +399,41 @@ export const login = [
   },
 ];
 
-export const logout = async (
-  req: Request,
-  res: Response,
-  next: NextFunction,
-) => {
-  try {
-    const refreshToken = req.cookies ? req.cookies.refreshToken : null;
-    if (!refreshToken) {
-      return next(
-        createError(
-          "You are not an authenticated user!.",
-          401,
-          errorCode.unauthenticated,
-        ),
-      );
-    }
+export const logout = async (req: CustomRequest, res: Response) => {
+  const clearOptions = {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: (process.env.NODE_ENV === "production" ? "none" : "lax") as
+      | "none"
+      | "lax",
+    path: "/",
+  };
 
-    let decoded: { id: number; phone: string };
+  const refreshToken = req.cookies?.refreshToken;
+  if (refreshToken) {
     try {
-      decoded = jwt.verify(refreshToken, process.env.REFRESH_TOKEN_SECRET!) as {
-        id: number;
-        phone: string;
-      };
-    } catch (_err) {
-      return next(
-        createError(
-          "You are not an authenticated user!.",
-          401,
-          errorCode.unauthenticated,
-        ),
-      );
+      const decoded = jwt.verify(
+        refreshToken,
+        process.env.REFRESH_TOKEN_SECRET!,
+      ) as { id: number; phone: string };
+
+      if (!isNaN(decoded.id)) {
+        const user = await getUserById(decoded.id);
+        if (user && user.phone === decoded.phone) {
+          await updateUser(user.id, { randToken: generateToken() });
+        }
+      }
+    } catch {
+      // Token missing/expired/invalid during logout still clears cookies
     }
-
-    if (!decoded?.id || isNaN(Number(decoded.id))) {
-      return next(
-        createError(
-          "You are not an authenticated user!.",
-          401,
-          errorCode.unauthenticated,
-        ),
-      );
-    }
-
-    const user = await getUserById(Number(decoded.id));
-    checkUserIfNotExist(user);
-
-    if (!user || user.phone !== decoded.phone) {
-      return next(
-        createError(
-          "You are not an authenticated user!.",
-          401,
-          errorCode.unauthenticated,
-        ),
-      );
-    }
-
-    const userData = {
-      randToken: generateToken(),
-    };
-    await updateUser(user.id, userData);
-
-    const baseCookie = getBaseCookieOptions();
-
-    res.clearCookie("accessToken", baseCookie);
-    res.clearCookie("refreshToken", baseCookie);
-
-    return res
-      .status(200)
-      .json({ message: "Successfully logged out. See you soon." });
-  } catch (err) {
-    return next(err);
   }
+
+  res.clearCookie("accessToken", clearOptions);
+  res.clearCookie("refreshToken", clearOptions);
+
+  return res
+    .status(200)
+    .json({ message: "Successfully logged out. See you soon." });
 };
 
 export const forgetPassword = [
@@ -540,20 +456,19 @@ export const forgetPassword = [
     const user = await getUserByPhone(phone);
     checkUserIfNotExist(user);
 
-    const otp = 123456; // For testing
+    const otp = 123456;
     const salt = await bcrypt.genSalt(10);
     const hashOtp = await bcrypt.hash(otp.toString(), salt);
     const token = generateToken();
 
     const otpRow = await getOtpByPhone(phone);
-    checkOtpRow(otpRow);
 
     let result;
+
     const lastOtpRequest = new Date(otpRow!.updatedAt).toLocaleDateString();
     const today = new Date().toLocaleDateString();
     const isSameDate = lastOtpRequest === today;
     checkOtpErrorIfSameDate(isSameDate, otpRow!.error);
-
     if (!isSameDate) {
       const otpData = {
         otp: hashOtp,
@@ -612,7 +527,6 @@ export const verifyOtpForPassword = [
     checkUserIfNotExist(user);
 
     const otpRow = await getOtpByPhone(phone);
-    checkOtpRow(otpRow);
 
     const lastOtpVerify = new Date(otpRow!.updatedAt).toLocaleDateString();
     const today = new Date().toLocaleDateString();
@@ -689,7 +603,6 @@ export const resetPassword = [
     checkUserIfNotExist(user);
 
     const otpRow = await getOtpByPhone(phone);
-    checkOtpRow(otpRow);
 
     if (otpRow!.error === 5) {
       return next(
@@ -731,7 +644,7 @@ export const resetPassword = [
       accessPayload,
       process.env.ACCESS_TOKEN_SECRET!,
       {
-        expiresIn: "15m",
+        expiresIn: 60 * 15,
       },
     );
 
@@ -749,16 +662,20 @@ export const resetPassword = [
     };
     await updateUser(user!.id, userUpdateData);
 
-    const baseCookie = getBaseCookieOptions();
-
     res
       .cookie("accessToken", accessToken, {
-        ...baseCookie,
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "none",
         maxAge: 15 * 60 * 1000,
+        path: "/",
       })
       .cookie("refreshToken", refreshToken, {
-        ...baseCookie,
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: process.env.NODE_ENV === "production" ? "none" : "strict",
         maxAge: 30 * 24 * 60 * 60 * 1000,
+        path: "/",
       })
       .status(200)
       .json({
@@ -767,6 +684,10 @@ export const resetPassword = [
       });
   },
 ];
+
+interface CustomRequest extends Request {
+  userId?: number;
+}
 
 export const authCheck = async (
   req: CustomRequest,
@@ -780,7 +701,91 @@ export const authCheck = async (
   res.status(200).json({
     message: "You are authenticated.",
     userId: user?.id,
-    username: user?.firstName + " " + user?.lastName,
+    username: user?.firstName + " " + user?.lastLogin,
     image: user?.image,
   });
 };
+
+export const changePassword = [
+  body("oldPassword", "Current password is required").trim().notEmpty(),
+  body("newPassword", "Password must be 8 digits.")
+    .trim()
+    .notEmpty()
+    .matches("^[0-9]+$")
+    .isLength({ min: 8, max: 8 })
+    .custom((value, { req }) => value !== req.body.oldPassword)
+    .withMessage("New password must be different from old password"),
+  body("confirmPassword")
+    .trim()
+    .notEmpty()
+    .withMessage("Confirm password is required")
+    .custom((value, { req }) => value === req.body.newPassword)
+    .withMessage("New passwords do not match"),
+  async (req: CustomRequest, res: Response, next: NextFunction) => {
+    try {
+      if (!req.userId) {
+        return next(
+          createError(
+            "You are not an authenticated user.",
+            401,
+            errorCode.unauthenticated,
+          ),
+        );
+      }
+
+      const errors = validationResult(req).array({ onlyFirstError: true });
+      if (errors.length > 0) {
+        return next(createError(errors[0].msg, 400, errorCode.invalid));
+      }
+
+      const { oldPassword, newPassword } = req.body;
+
+      const user = await prisma.user.findUnique({
+        where: { id: req.userId },
+        select: { id: true, password: true },
+      });
+
+      if (!user) {
+        return next(createError("User not found.", 404, errorCode.invalid));
+      }
+
+      const isMatch = await bcrypt.compare(oldPassword, user.password);
+      if (!isMatch) {
+        return next(
+          createError("Current password is incorrect.", 400, errorCode.invalid),
+        );
+      }
+
+      const hashedPassword = await bcrypt.hash(newPassword, 12);
+
+      await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          password: hashedPassword,
+          randToken: null,
+        },
+      });
+
+      const isProd = process.env.NODE_ENV === "production";
+      res
+        .clearCookie("accessToken", {
+          httpOnly: true,
+          secure: isProd,
+          sameSite: isProd ? "none" : "strict",
+          path: "/",
+        })
+        .clearCookie("refreshToken", {
+          httpOnly: true,
+          secure: isProd,
+          sameSite: isProd ? "none" : "strict",
+          path: "/",
+        });
+
+      return res.status(200).json({
+        message: "Password updated successfully. Please log in again.",
+      });
+    } catch (error) {
+      return next(error);
+    }
+  },
+];

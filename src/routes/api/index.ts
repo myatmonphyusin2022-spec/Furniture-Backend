@@ -17,11 +17,15 @@ import {
 import {
   getProduct,
   getProductsByPagination,
+  getCategoryType,
+  toggleFavourite,
 } from "../../controllers/api/productController";
+import { changePassword } from "../../controllers/authController";
 
 const router = express.Router();
 
 router.post("/change-language", changeLanguage);
+router.patch("/change-password", auth, changePassword);
 router.get("/test-permission", auth, testPermission);
 router.get("/profile/my-photo", auth, getMyPhoto);
 
@@ -38,10 +42,15 @@ router.patch(
   uploadMemory.single("avatar"),
   uploadProfileOptimize,
 );
-router.get("/posts", auth, getPostsByPagination); //Offset Pagination
-router.get("/posts/infinite", auth, getInfinitePostsByPagination); //Cursor based Pagination
+
+router.get("/posts", getPostsByPagination); // Offset Pagination
+router.get("/posts/infinite", getInfinitePostsByPagination); // Cursor based Pagination
 router.get("/posts/:id", auth, getPost);
 
+router.get("/products", getProductsByPagination);
+router.get("/products/infinite", getProductsByPagination);
 router.get("/products/:id", auth, getProduct);
-router.get("/products/infinite", auth, getProductsByPagination);
+router.get("/filter-type", auth, getCategoryType);
+router.patch("/products/toggle-favourite", auth, toggleFavourite);
+
 export default router;

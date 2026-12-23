@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from "express";
-import { body, param, validationResult } from "express-validator";
-import { unlink as fsUnlink } from "fs/promises";
+import { body, validationResult } from "express-validator";
+import { unlink as fsUnlink } from "node:fs/promises";
 import path from "path";
 
 import { errorCode } from "../../config/errorCode";
@@ -9,23 +9,18 @@ import { createError } from "../../utils/error";
 import ImageQueue from "../../jobs/queues/imageQueue";
 import {
   createOneProduct,
-  deleteOneProduct,
   getProductById,
   updateOneProduct,
+  deleteOneProduct,
 } from "../../services/productService";
-
-import cacheQueue from "../../jobs/queues/cachQueue";
-import { invalid } from "moment";
+import { cacheQueue } from "../../jobs/queues/cachQueue";
 
 interface CustomRequest extends Request {
   userId?: number;
   user?: any;
-  files?: any[];
+  files?: any;
 }
 
-/**
- * Attempts to unlink a file, retrying on Windows EPERM/EBUSY.
- */
 async function safeUnlink(
   filePath: string,
   retries = 3,
@@ -54,10 +49,10 @@ const removeFiles = async (
       const originalFilePath = path.join(
         __dirname,
         "../../..",
-        "uploads/images", // Fixed: Removed leading slash
+        "/uploads/images",
         originalFile,
       );
-      await safeUnlink(originalFilePath).catch(() => {});
+      await fsUnlink(originalFilePath);
     }
 
     if (optimizedFiles) {
@@ -65,10 +60,10 @@ const removeFiles = async (
         const optimizedFilePath = path.join(
           __dirname,
           "../../..",
-          "uploads/optimize", // Fixed: Removed leading slash
+          "/uploads/optimize",
           optimizedFile,
         );
-        await safeUnlink(optimizedFilePath).catch(() => {});
+        await fsUnlink(optimizedFilePath);
       }
     }
   } catch (error) {
@@ -82,10 +77,10 @@ export const createProduct = [
   body("price", "Price is required.")
     .isFloat({ min: 0.1 })
     .isDecimal({ decimal_digits: "1,2" }),
-  body("discount", "Discount is required.") // Fixed message typo
+  body("discount", "Price is required.")
     .isFloat({ min: 0 })
     .isDecimal({ decimal_digits: "1,2" }),
-  body("inventory", "Inventory is required.").isInt({ min: 1 }), // Fixed message typo
+  body("inventory", "Price is required.").isInt({ min: 1 }),
   body("category", "Category is required.").trim().notEmpty().escape(),
   body("type", "Type is required.").trim().notEmpty().escape(),
   body("tags", "Tag is invalid.")
@@ -99,13 +94,9 @@ export const createProduct = [
 
   async (req: CustomRequest, res: Response, next: NextFunction) => {
     const errors = validationResult(req).array({ onlyFirstError: true });
-
-    // Safely cast files array if present
-    const files = (req.files as any[]) || [];
-
     if (errors.length > 0) {
-      if (files.length > 0) {
-        const originalFiles = files.map((file: any) => file.filename);
+      if (req.files && req.files.length > 0) {
+        const originalFiles = req.files.map((file: any) => file.filename);
         await removeFiles(originalFiles, null);
       }
       return next(createError(errors[0].msg, 400, errorCode.invalid));
@@ -122,10 +113,10 @@ export const createProduct = [
       tags,
     } = req.body;
 
-    checkUploadFile(files.length > 0);
+    checkUploadFile(req.files && req.files.length > 0);
 
     await Promise.all(
-      files.map(async (file: any) => {
+      req.files.map(async (file: any) => {
         const splitFileName = file.filename.split(".")[0];
         return ImageQueue.add(
           "optimize-image",
@@ -147,9 +138,8 @@ export const createProduct = [
       }),
     );
 
-    // Matches your Prisma service image property structure (filename)
-    const originalFileNames = files.map((file: any) => ({
-      filename: file.filename,
+    const originalFileNames = req.files.map((file: any) => ({
+      path: file.filename,
     }));
 
     const data: any = {
@@ -178,21 +168,23 @@ export const createProduct = [
     );
 
     res.status(201).json({
-      message: "Successfully created a product.", // Fixed from "post" to "product"
-      productId: product.id,
+      message: "Successfully created a new post.",
+      postId: product.id,
     });
   },
 ];
 
 export const updateProduct = [
-  // Validate id from URL params instead of body
-  param("id", "Product Id is required").isInt({ min: 1 }).toInt(),
-
+  body("productId", "Product Id is required.").isInt({ min: 1 }),
   body("name", "Name is required.").trim().notEmpty().escape(),
   body("description", "Description is required.").trim().notEmpty().escape(),
-  body("price", "Price is required.").isFloat({ min: 0.1 }).toFloat(),
-  body("discount", "Discount is required.").isFloat({ min: 0 }).toFloat(),
-  body("inventory", "Inventory is required.").isInt({ min: 1 }).toInt(),
+  body("price", "Price is required.")
+    .isFloat({ min: 0.1 })
+    .isDecimal({ decimal_digits: "1,2" }),
+  body("discount", "Price is required.")
+    .isFloat({ min: 0 })
+    .isDecimal({ decimal_digits: "1,2" }),
+  body("inventory", "Price is required.").isInt({ min: 1 }),
   body("category", "Category is required.").trim().notEmpty().escape(),
   body("type", "Type is required.").trim().notEmpty().escape(),
   body("tags", "Tag is invalid.")
@@ -205,154 +197,137 @@ export const updateProduct = [
     }),
 
   async (req: CustomRequest, res: Response, next: NextFunction) => {
-    try {
-      const errors = validationResult(req).array({ onlyFirstError: true });
-      const files = (req.files as any[]) || [];
+    const errors = validationResult(req).array({ onlyFirstError: true });
+    if (errors.length > 0) {
+      if (req.files && req.files.length > 0) {
+        const originalFiles = req.files.map((file: any) => file.filename);
+        await removeFiles(originalFiles, null);
+      }
+      return next(createError(errors[0].msg, 400, errorCode.invalid));
+    }
 
-      if (errors.length > 0) {
-        if (files.length > 0) {
-          const originalFiles = files.map((file: any) => file.filename);
-          await removeFiles(originalFiles, null);
-        }
-        return next(createError(errors[0].msg, 400, errorCode.invalid));
+    const {
+      productId,
+      name,
+      description,
+      price,
+      discount,
+      inventory,
+      category,
+      type,
+      tags,
+    } = req.body;
+
+    const product = await getProductById(+productId);
+    if (!product) {
+      if (req.files && req.files.length > 0) {
+        const originalFiles = req.files.map((file: any) => file.filename);
+        await removeFiles(originalFiles, null);
       }
 
-      // Extract productId from req.params.id
-      const productId = req.params.id;
-      const {
-        name,
-        description,
-        price,
-        discount,
-        inventory,
-        category,
-        type,
-        tags,
-      } = req.body;
-
-      const product = await getProductById(+productId);
-      if (!product) {
-        if (files.length > 0) {
-          const originalFiles = files.map((file: any) => file.filename);
-          await removeFiles(originalFiles, null);
-        }
-        return next(
-          createError(
-            "This data model does not exist.",
-            409,
-            errorCode.invalid,
-          ),
-        );
-      }
-
-      let originalFileNames: any[] = [];
-      if (files.length > 0) {
-        originalFileNames = files.map((file: any) => ({
-          path: file.filename,
-        }));
-      }
-
-      const data: any = {
-        name,
-        description,
-        price,
-        discount,
-        inventory,
-        category,
-        type,
-        tags,
-      };
-
-      if (files.length > 0) {
-        data.images = originalFileNames;
-
-        await Promise.all(
-          files.map(async (file: any) => {
-            const splitFileName = file.filename.split(".")[0];
-            return ImageQueue.add(
-              "optimize-image",
-              {
-                filePath: file.path,
-                fileName: `${splitFileName}.webp`,
-                width: 835,
-                height: 577,
-                quality: 100,
-              },
-              {
-                attempts: 3,
-                backoff: { type: "exponential", delay: 1000 },
-              },
-            );
-          }),
-        );
-
-        const orgFiles = Array.isArray(product.images)
-          ? product.images.map((img: any) => img.path)
-          : [];
-        const optFies = Array.isArray(product.images)
-          ? product.images.map((img: any) => img.path.split(".")[0] + ".webp")
-          : [];
-        await removeFiles(orgFiles, optFies);
-      }
-
-      const productUpdated = await updateOneProduct(+productId, data);
-
-      await cacheQueue.add(
-        "invalidate-product-cache",
-        { pattern: "products:*" },
-        { jobId: `invalidate-${Date.now()}`, priority: 1 },
-      );
-
-      res.status(200).json({
-        message: "Successfully updated the product.",
-        productId: productUpdated.id,
-      });
-    } catch (error: any) {
-      console.error("Update Product Error:", error);
       return next(
-        createError(
-          error.message || "Internal Server Error",
-          500,
-          errorCode.invalid,
-        ),
+        createError("This data model does not exist.", 409, errorCode.invalid),
       );
     }
+
+    let originalFileNames = [];
+    if (req.files && req.files.length > 0) {
+      originalFileNames = req.files.map((file: any) => ({
+        path: file.filename,
+      }));
+    }
+
+    const data: any = {
+      name,
+      description,
+      price,
+      discount,
+      inventory: +inventory,
+      category,
+      type,
+      tags,
+      images: originalFileNames,
+    };
+
+    if (req.files && req.files.length > 0) {
+      await Promise.all(
+        req.files.map(async (file: any) => {
+          const splitFileName = file.filename.split(".")[0];
+          return ImageQueue.add(
+            "optimize-image",
+            {
+              filePath: file.path,
+              fileName: `${splitFileName}.webp`,
+              width: 835,
+              height: 577,
+              quality: 100,
+            },
+            {
+              attempts: 3,
+              backoff: {
+                type: "exponential",
+                delay: 1000,
+              },
+            },
+          );
+        }),
+      );
+      const orgFiles = product.images.map((img) => img.path);
+      const optFiles = product.images.map(
+        (img) => img.path.split(".")[0] + ".webp",
+      );
+      await removeFiles(orgFiles, optFiles);
+    }
+
+    const productUpdated = await updateOneProduct(product.id, data);
+
+    await cacheQueue.add(
+      "invalidate-product-cache",
+      {
+        pattern: "products:*",
+      },
+      {
+        jobId: `invalidate-${Date.now()}`,
+        priority: 1,
+      },
+    );
+
+    res.status(200).json({
+      message: "Successfully updated the product",
+      productId: productUpdated.id,
+    });
   },
 ];
 
 export const deleteProduct = [
-  param("id", "Product Id is required.").isInt({ min: 1 }).toInt(),
-
+  body("productId", "Product Id is required.").isInt({ min: 1 }),
   async (req: CustomRequest, res: Response, next: NextFunction) => {
     const errors = validationResult(req).array({ onlyFirstError: true });
     if (errors.length > 0) {
       return next(createError(errors[0].msg, 400, errorCode.invalid));
     }
 
-    // Get ID from params instead of body
-    const productId = req.params.id;
+    const { productId } = req.body;
     const product = await getProductById(+productId);
     checkModelIfExists(product);
 
-    if (!product) {
-      return; // Ensures TypeScript knows product is defined below
-    }
+    const productDeleted = await deleteOneProduct(product!.id);
 
-    const productDeleted = await deleteOneProduct(product.id);
-
-    const productImages = (product as any).images;
-    const orgFiles = Array.isArray(productImages)
-      ? productImages.map((img: any) => img.path)
-      : [];
-    const optFies = Array.isArray(productImages)
-      ? productImages.map((img: any) => img.path.split(".")[0] + ".webp")
-      : [];
-    await removeFiles(orgFiles, optFies);
+    const orgFiles = product!.images.map((img) => img.path);
+    const optFiles = product!.images.map(
+      (img) => img.path.split(".")[0] + ".webp",
+    );
+    await removeFiles(orgFiles, optFiles);
 
     await cacheQueue.add(
       "invalidate-product-cache",
-      { pattern: "products:*" },
-      { jobId: `invalidate-${Date.now()}`, priority: 1 },
+      {
+        pattern: "products:*",
+      },
+      {
+        jobId: `invalidate-${Date.now()}`,
+        priority: 1,
+      },
     );
 
     res.status(200).json({

@@ -6,7 +6,7 @@ interface CustomRequest extends Request {
 export const check = (
   req: CustomRequest,
   res: Response,
-  next: NextFunction
+  next: NextFunction,
 ) => {
   // const err: any = new Error("Token has expired.");
   // err.status = 401;

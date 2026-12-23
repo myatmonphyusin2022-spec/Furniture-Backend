@@ -1,74 +1,44 @@
 import { prisma } from "./prismaClient";
 
 export const createOneProduct = async (data: any) => {
-  try {
-    // Safely parse numbers with fallbacks to prevent NaN crashes
-    const productdata: any = {
-      name: data.name,
-      description: data.description,
-      price: parseFloat(data.price) || 0,
-      discount: parseFloat(data.discount) || 0,
-      inventory: parseInt(data.inventory, 10) || 0,
-    };
-
-    // Safely connect or create category
-    if (data.category) {
-      productdata.category = {
-        connectOrCreate: {
-          where: { name: data.category },
-          create: { name: data.category },
+  const productdata: any = {
+    name: data.name,
+    description: data.description,
+    price: data.price,
+    discount: data.discount,
+    inventory: data.inventory,
+    category: {
+      connectOrCreate: {
+        where: { name: data.category },
+        create: {
+          name: data.category,
         },
-      };
-    }
-
-    // Safely connect or create type
-    if (data.type) {
-      productdata.type = {
-        connectOrCreate: {
-          where: { name: data.type },
-          create: { name: data.type },
-        },
-      };
-    }
-
-    // Safely map images using only 'path' (since schema doesn't have 'filename')
-    if (data.images && Array.isArray(data.images) && data.images.length > 0) {
-      productdata.images = {
-        create: data.images.map((img: any) => {
-          const fileName =
-            typeof img === "string" ? img : img.filename || "default.jpg";
-          return {
-            path: `/uploads/images/${fileName}`, // Schema uses 'path', not 'filename'
-          };
-        }),
-      };
-    }
-
-    // Safely map tags (prevents crash if tags array is empty or missing)
-    if (data.tags && Array.isArray(data.tags) && data.tags.length > 0) {
-      productdata.tags = {
-        connectOrCreate: data.tags.map((tagName: string) => ({
-          where: { name: tagName },
-          create: { name: tagName },
-        })),
-      };
-    }
-
-    // Execute Prisma create
-    const newProduct = await prisma.product.create({
-      data: productdata,
-      include: {
-        images: true,
-        category: true,
-        type: true,
       },
-    });
+    },
+    type: {
+      connectOrCreate: {
+        where: { name: data.type },
+        create: {
+          name: data.type,
+        },
+      },
+    },
+    images: {
+      create: data.images,
+    },
+  };
 
-    return newProduct;
-  } catch (error: any) {
-    console.error("Prisma Error in createOneProduct:", error.message || error);
-    throw error;
+  if (data.tags && data.tags.length > 0) {
+    productdata.tags = {
+      connectOrCreate: data.tags.map((tagName: string) => ({
+        where: { name: tagName },
+        create: {
+          name: tagName,
+        },
+      })),
+    };
   }
+  return prisma.product.create({ data: productdata });
 };
 
 export const getProductById = async (id: number) => {
@@ -76,11 +46,10 @@ export const getProductById = async (id: number) => {
     where: { id },
     include: {
       images: true,
-      category: true,
-      type: true,
     },
   });
 };
+
 export const updateOneProduct = async (productId: number, data: any) => {
   const productdata: any = {
     name: data.name,
@@ -137,7 +106,7 @@ export const deleteOneProduct = async (id: number) => {
   });
 };
 
-export const getProductWithRelations = async (id: number) => {
+export const getProductWithRelations = async (id: number, userId: number) => {
   return prisma.product.findUnique({
     where: { id },
     omit: {
@@ -153,19 +122,32 @@ export const getProductWithRelations = async (id: number) => {
           path: true,
         },
       },
+      users: {
+        where: {
+          id: userId,
+        },
+        select: {
+          id: true,
+        },
+      },
     },
   });
 };
+
 export const getProductsList = async (options: any) => {
   return prisma.product.findMany(options);
 };
 
 export const getCategoryList = async () => {
-  return prisma.category.findMany();
+  const categories = await prisma.category.findMany();
+  return categories.filter(
+    (c) => !["cat 1", "cat1"].includes(c.name.trim().toLowerCase()),
+  );
 };
 
 export const getTypeList = async () => {
-  return prisma.type.findMany();
+  const types = await prisma.type.findMany();
+  return types.filter(
+    (t) => !["type 1", "type1"].includes(t.name.trim().toLowerCase()),
+  );
 };
-
-

@@ -11,6 +11,20 @@ const prisma = new PrismaClient({
   adapter,
 });
 
+const categoryData: Prisma.CategoryCreateInput[] = [
+  { name: "Wooden" },
+  { name: "Bamboo" },
+  { name: "Metal" },
+];
+
+const typeData: Prisma.TypeCreateInput[] = [
+  { name: "seating" },
+  { name: "lying" },
+  { name: "entertainment" },
+  { name: "tables" },
+  { name: "storage" },
+];
+
 // သင့် ကုတ်မူရင်းအတိုင်း array ထဲတွင် password ကို "" အဖြစ်ထားရှိခြင်း
 const userData: Prisma.UserCreateInput[] = [
   {
@@ -41,22 +55,45 @@ const userData: Prisma.UserCreateInput[] = [
 ];
 
 async function main() {
-  console.log(`Start seeding ...`);
+  console.log("Start seeding ...");
+
+  // 1) Category (1 -> 3)
+  for (const cat of categoryData) {
+    await prisma.category.upsert({
+      where: { name: cat.name },
+      update: {},
+      create: cat,
+    });
+  }
+
+  // 2) Type (1 -> 5)
+  for (const t of typeData) {
+    await prisma.type.upsert({
+      where: { name: t.name },
+      update: {},
+      create: t,
+    });
+  }
+
+  // 3) Users
   const salt = await bcrypt.genSalt(10);
   const password = await bcrypt.hash("12345678", salt);
 
   for (const u of userData) {
-    u.password = password; // bcrypt hash လုပ်ထားသော password ဖြင့် အစားထိုးခြင်း
-    await prisma.user.create({
-      data: {
+    const hashedPassword = password;
+    await prisma.user.upsert({
+      where: { phone: u.phone },
+      update: {},
+      create: {
         phone: u.phone,
-        password: u.password,
+        password: hashedPassword,
         randToken: u.randToken,
         updatedAt: new Date(),
       },
     });
   }
-  console.log(`Seeding finished.`);
+
+  console.log("Seeding finished.");
 }
 
 main()

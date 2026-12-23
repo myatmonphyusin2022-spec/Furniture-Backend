@@ -3,7 +3,7 @@ import { getSettingStatus } from "../services/settingService";
 import { errorCode } from "../config/errorCode";
 import { createError } from "../utils/error";
 
-const whiteLists = ["127.0.0.1", "::1", "::ffff:127.0.0.1"];
+const whiteLists = ["127.0.0.1"];
 
 export const maintenance = async (
   req: Request,
@@ -11,24 +11,21 @@ export const maintenance = async (
   next: NextFunction,
 ) => {
   const ip: any = req.headers["x-forwarded-for"] || req.socket.remoteAddress;
-
   if (whiteLists.includes(ip)) {
     console.log(`Allowed IP: ${ip}`);
-    return next(); // Added 'return' to prevent execution from falling through
+    next();
   } else {
-    console.log(`Not Allowed IP: ${ip}`); // Changed to backticks
+    console.log(`Not Allowed IP: ${ip}`);
     const setting = await getSettingStatus("maintenance");
-
     if (setting?.value === "true") {
       return next(
         createError(
-          "The server is currently under maintenance.Please try again later.",
+          "The server is currently under maintenance. Please try again later.",
           503,
           errorCode.maintenance,
         ),
       );
     }
+    next();
   }
-
-  next();
 };

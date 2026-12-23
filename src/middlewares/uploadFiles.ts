@@ -6,8 +6,7 @@ const fileStorage = multer.diskStorage({
     cb(null, "uploads/images");
   },
   filename: function (req, file, cb) {
-    // Optional chaining ဖြင့် safe ဖြစ်အောင် စစ်ဆေးခြင်း
-    const ext = file?.mimetype ? file.mimetype.split("/")[1] : "jpg";
+    const ext = file.mimetype.split("/")[1];
     const uniqueSuffix =
       Date.now() + "-" + Math.round(Math.random() * 1e9) + "." + ext;
     cb(null, uniqueSuffix);
@@ -34,13 +33,13 @@ const fileFilter = (
 const upload = multer({
   storage: fileStorage,
   fileFilter,
-  limits: { fileSize: 1024 * 1024 * 10 }, // 10MB
+  limits: { fileSize: 1024 * 1024 * 10 }, // Testing purpose 10MB
 });
 
 export const uploadMemory = multer({
   storage: multer.memoryStorage(),
   fileFilter,
-  limits: { fileSize: 1024 * 1024 * 10 }, // 10MB
+  limits: { fileSize: 1024 * 1024 * 10 }, // Maximum file size is 10MB, so image optimization is needed.
 });
 
 export default upload;

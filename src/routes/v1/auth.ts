@@ -9,6 +9,7 @@ import {
   verifyOtpForPassword,
   resetPassword,
   authCheck,
+  changePassword,
 } from "../../controllers/authController";
 import { auth } from "../../middlewares/auth";
 
@@ -26,6 +27,7 @@ router.post("/reset-password", resetPassword);
 // router.post("/refresh-token", setRefreshToken);
 
 router.get("/auth-check", auth, authCheck);
+router.patch("/change-password", auth, changePassword);
 
 router.get("/status", (_req, res) => {
   return res.status(200).json({ ok: true });

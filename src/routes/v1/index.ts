@@ -5,7 +5,6 @@ import authRoutes from "./auth";
 import adminRoutes from "../admin";
 import { maintenance } from "../../middlewares/maintenance";
 import userRoutes from "../api";
-// import healthRoutes from "./health"
 
 const router = express.Router();
 
@@ -18,8 +17,5 @@ router.use(
   adminRoutes,
 );
 router.use("/api/v1/users", maintenance, userRoutes);
-
-// router.use("/api/v1/admins", auth, authorise(true, "ADMIN"), adminRoutes);
-// router.use("/api/v1/user", userRoutes);
 
 export default router;

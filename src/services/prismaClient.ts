@@ -8,6 +8,23 @@ const connectionString = process.env.DATABASE_URL;
 const pool = new Pool({ connectionString });
 const adapter = new PrismaPg(pool);
 
+const toOptimizeWebpPath = (value?: string | null): string | null => {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+
+  const cleanName = trimmed
+    .replace(/^\/?uploads\/(optimize|images)\//, "")
+    .replace(/^\/?optimize\//, "")
+    .trim();
+
+  if (!cleanName || cleanName.startsWith(".")) {
+    return null;
+  }
+
+  const baseName = cleanName.replace(/\.[^/.]+$/, "");
+  return `/optimize/${baseName}.webp`;
+};
+
 // 2. Pass the adapter into PrismaClient
 export const prisma = new PrismaClient({ adapter }).$extends({
   result: {
@@ -21,10 +38,7 @@ export const prisma = new PrismaClient({ adapter }).$extends({
       image: {
         needs: { image: true },
         compute(user) {
-          if (user.image) {
-            return "/optimize/" + user.image.split(".")[0] + ".webp";
-          }
-          return user.image;
+          return toOptimizeWebpPath(user.image) ?? user.image;
         },
       },
     },
@@ -33,10 +47,7 @@ export const prisma = new PrismaClient({ adapter }).$extends({
       image: {
         needs: { image: true },
         compute(post) {
-          if (post.image) {
-            return "/optimize/" + post.image.split(".")[0] + ".webp";
-          }
-          return post.image;
+          return toOptimizeWebpPath(post.image) ?? post.image;
         },
       },
       updatedAt: {
@@ -54,7 +65,7 @@ export const prisma = new PrismaClient({ adapter }).$extends({
       path: {
         needs: { path: true },
         compute(image) {
-          return "/optimize/" + image.path.split(".")[0] + ".webp";
+          return toOptimizeWebpPath(image.path) ?? image.path;
         },
       },
     },

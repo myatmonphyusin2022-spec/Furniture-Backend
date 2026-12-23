@@ -25,11 +25,14 @@ const prisma = new PrismaClient({
  * ဖုန်းနံပါတ်ဖြင့် User ရှိမရှိ ရှာဖွေပေးသည့် Service Function
  * @param phone - စစ်ဆေးလိုသော ဖုန်းနံပါတ်
  */
-export const getUserByPhone = async (phone: string) => {
+export const getUserByPhone = async (phone?: string | null) => {
+  const normalizedPhone = typeof phone === "string" ? phone.trim() : "";
+  if (!normalizedPhone) {
+    return null;
+  }
+
   return await prisma.user.findUnique({
-    where: {
-      phone: phone,
-    },
+    where: { phone: normalizedPhone },
   });
 };
 
